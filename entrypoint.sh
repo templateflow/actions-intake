@@ -42,10 +42,17 @@ if [[ "$GH_SUBMITTER" == "" ]]; then
     exit 1
 fi
 pushd $HOME
-datalad install -g https://github.com/${GH_SUBMITTER}/${TEMPLATE_ID}
-# Every annexed file must have been retrieved (from the submission's GIN sibling):
-# never publish a template with missing data
-MISSING=$( git -C ${TEMPLATE_ID} annex find --not --in here )
+# Never publish a template with missing data: the dataset must install, and every
+# annexed file must have been retrieved (from the submission's GIN sibling)
+if ! datalad install -g https://github.com/${GH_SUBMITTER}/${TEMPLATE_ID}; then
+    echo "ERROR: could not install https://github.com/${GH_SUBMITTER}/${TEMPLATE_ID} with its data."
+    echo "Is the submission's data published on GIN (datalad create-sibling-gin)?"
+    exit 1
+fi
+if ! MISSING=$( git -C ${TEMPLATE_ID} annex find --not --in here ); then
+    echo "ERROR: could not list the annexed files of ${TEMPLATE_ID}."
+    exit 1
+fi
 if [[ -n "$MISSING" ]]; then
     echo "ERROR: could not retrieve the content of these files of ${TEMPLATE_ID}:"
     echo "$MISSING"
