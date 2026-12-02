@@ -2,6 +2,12 @@
 
 This action finalizes the intake process
 
+The submission is published as submitted: it must pass
+`tfmgr validate --mode strict --level content` (from
+[python-manager](https://github.com/templateflow/python-manager), at the tag the
+`Dockerfile` pins). The validation report goes to the job summary and to the body of
+the pull request on the Archive.
+
 ## Inputs
 
 The action takes environment variables as inputs (`GITHUB_REPOSITORY`) and a secret access token (with write permissions to `templateflow/templateflow`)

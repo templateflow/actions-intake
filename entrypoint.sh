@@ -1,20 +1,15 @@
 #!/bin/bash
 
 # Setting up #######################################################################
-export GIT_EDITOR=/usr/bin/vim
-export HUB_CONFIG=/root/.hub/config
+# Nothing here is interactive: never wait for an editor
+export GIT_EDITOR=true
+# DataLad (create-sibling-github --credential github) and gh read the token from these
 export DATALAD_CREDENTIAL_GITHUB_TOKEN=${GITHUB_TOKEN}
-
-mkdir -p /root/.hub
-chmod 700 /root/.hub
-echo -e "github.com:\n- user: ${GITHUB_USER}\n  oauth_token: ${GITHUB_TOKEN}\n  protocol: https\n" | install -m 600 /dev/stdin $HUB_CONFIG
+export GH_TOKEN=${GITHUB_TOKEN}
 
 # Pacify git
 git config --global user.name "$1"
 git config --global user.email "$2"
-
-# Authentication settings
-git config --global hub.token ${GIHUB_TOKEN}
 
 unset GITHUB_USER
 unset GITHUB_TOKEN
@@ -78,8 +73,23 @@ tar xzvf $HOME/${TEMPLATE_ID}.tar.gz
 find ${TEMPLATE_ID}/ -name "\.*" -exec rm -rf {} +
 
 TEMPLATE_DESC=$( cat "${TEMPLATE_ID}/template_description.json" | jq -r ".Name" )
-echo "Sanitizing <${TEMPLATE_ID}> (${TEMPLATE_DESC})"
-tfmgr sanitize ${TEMPLATE_ID}
+echo "Validating <${TEMPLATE_ID}> (${TEMPLATE_DESC})"
+# The data are published as submitted: they must already follow the TemplateFlow rules.
+# The report goes to the job summary and, if it passes, to the Archive PR.
+tfmgr validate --mode strict --level content --format markdown \
+               -o $HOME/validation.md ${TEMPLATE_ID}
+VALIDATION_STATUS=$?
+if [[ -s $HOME/validation.md ]]; then
+    cat $HOME/validation.md
+    if [[ -n "${GITHUB_STEP_SUMMARY}" ]]; then
+        cat $HOME/validation.md >> "${GITHUB_STEP_SUMMARY}"
+    fi
+fi
+if (( VALIDATION_STATUS != 0 )); then
+    echo "ERROR: ${TEMPLATE_ID} does not follow the TemplateFlow rules (exit ${VALIDATION_STATUS})."
+    echo "Run 'tfmgr validate --mode strict --level content' on the submission to list them."
+    exit 1
+fi
 popd
 
 pushd templateflow/
@@ -118,7 +128,8 @@ datalad push --to gin .
 datalad siblings configure --name gin --as-common-datasrc gin-src
 datalad push --to gin .
 
-datalad create-sibling-github -d . --github-organization templateflow --access-protocol ssh --publish-depends gin -s origin ${TEMPLATE_ID}
+datalad create-sibling-github -d . --credential github --access-protocol ssh \
+                              --publish-depends gin -s origin templateflow/${TEMPLATE_ID}
 datalad save -d . -m "chore: setup GH sibling"
 datalad push --to origin .
 
@@ -145,19 +156,25 @@ datalad save -m "add(${TEMPLATE_ID}): new template"
 
 # Fixup submodule URL
 sed -i -e "s+url = ./${TEMPLATE_ID}+url = https://github.com/templateflow/${TEMPLATE_ID}.git+g" .gitmodules
-datalad save -m "fix(submodules): set the github repo url for new template ``${TEMPLATE_ID}``"
+datalad save -m "fix(submodules): set the github repo url for new template ${TEMPLATE_ID}"
 
 # Conclude
 datalad push --to origin .
 
-echo -e "MRG: \`\`${TEMPLATE_ID}\`\`\n\n" >> $HOME/pr-message.md
-echo "" >> $HOME/pr-message.txt
-echo "Name: ${TEMPLATE_DESC}" >> $HOME/pr-message.md
-echo "" >> $HOME/pr-message.txt
-echo "## Template description" >> $HOME/pr-message.md
-echo "\`\`\`JSON" >> $HOME/pr-message.md
-cat ${TEMPLATE_ID}/template_description.json >> $HOME/pr-message.md
-echo '\`\`\`'  >> $HOME/pr-message.md
+{
+    echo "Name: ${TEMPLATE_DESC}"
+    echo ""
+    echo "## Validation"
+    echo ""
+    cat $HOME/validation.md
+    echo ""
+    echo "## Template description"
+    echo ""
+    echo '```JSON'
+    cat ${TEMPLATE_ID}/template_description.json
+    echo '```'
+} > $HOME/pr-message.md
 
 # Send PR
-hub pull-request -b templateflow:master -h "templateflow:add/${TEMPLATE_ID}" -F $HOME/pr-message.md
+gh pr create --repo templateflow/templateflow --base master --head "add/${TEMPLATE_ID}" \
+             --title "MRG: \`\`${TEMPLATE_ID}\`\`" --body-file $HOME/pr-message.md
