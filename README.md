@@ -14,8 +14,6 @@ env:
   SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
   GITHUB_USER: nipreps-bot
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  OSF_PASSWORD: ${{ secrets.OSF_PASSWORD }}
-  OSF_USERNAME: ${{ secrets.OSF_USERNAME }}
   AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
   GIN_TOKEN: ${{ secrets.GIN_TOKEN }}
