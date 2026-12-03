@@ -1,5 +1,5 @@
 # Container image that runs your code
-FROM python:3.12.16-slim-bookworm
+FROM python:3.13.18-slim-bookworm
 
 # git-annex (with S3 support), gh to open the Archive PR, and the shell tools of entrypoint.sh
 RUN apt-get update \
