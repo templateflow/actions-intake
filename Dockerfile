@@ -10,7 +10,7 @@ RUN apt-get update \
 # tfmanager at a release tag; [content] adds nibabel for the image checks of validate
 RUN python -m pip install --no-cache-dir \
         "datalad == 1.8.0" \
-        "tfmanager[content] @ git+https://github.com/templateflow/python-manager.git@26.0.0rc7"
+        "tfmanager[content] @ git+https://github.com/templateflow/python-manager.git@26.0.0rc8"
 
 # Copies your code file from your action repository to the filesystem path `/` of the container
 COPY entrypoint.sh /entrypoint.sh
