@@ -1,3 +1,5 @@
 .github/
 action.yml
 README.md
+tests/
+actions-template/
