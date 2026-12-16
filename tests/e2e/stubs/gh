@@ -1,0 +1,74 @@
+#!/bin/bash
+# A fake gh for the offline test. It appends each call to /mirrors/gh/calls.log, and answers
+# what entrypoint.sh asks from the local mirrors: templateflow's GitHub repositories are bare
+# repositories /mirrors/github/<name>.git, and the workflow runs of a commit are read from
+# /mirrors/gh/runs/<sha>.json (written by the test; no runs if missing).
+set -euo pipefail
+D=/mirrors/gh
+mkdir -p "${D}"
+{ printf '%q ' "$@"; echo; } >> "${D}/calls.log"
+
+unsupported() { echo "fake gh: unsupported call: $*" >&2; exit 1; }
+not_found() { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+
+case "${1:-}" in
+    api)
+        shift
+        jq_expr=""; method=GET; fields=(); args=()
+        while (( $# )); do
+            case "$1" in
+                --jq | -q) jq_expr=$2; shift ;;
+                -X | --method) method=$2; shift ;;
+                -f | -F | --field | --raw-field) fields+=("$2"); shift ;;
+                --silent) ;;
+                -*) unsupported "$1" ;;
+                *) args+=("$1") ;;
+            esac
+            shift
+        done
+        path=${args[0]:-}
+        answer() { if [[ -n "${jq_expr}" ]]; then jq -r "${jq_expr}"; else cat; fi; }
+        field() { local f; for f in "${fields[@]}"; do [[ "${f}" != "$1="* ]] || echo "${f#*=}"; done; }
+        repo=${path#repos/templateflow/}; repo=${repo%%[/?]*}
+        case "${method} ${path}" in
+            "GET repos/templateflow/"*"/actions/runs?"*)
+                sha=${path#*head_sha=}; sha=${sha%%&*}
+                if [[ -f "${D}/runs/${sha}.json" ]]; then
+                    answer < "${D}/runs/${sha}.json"
+                else
+                    echo '{"total_count": 0, "workflow_runs": []}' | answer
+                fi ;;
+            "GET repos/templateflow/"*"/branches")
+                [[ -d "/mirrors/github/${repo}.git" ]] || not_found
+                git --git-dir="/mirrors/github/${repo}.git" for-each-ref --format='%(refname:short)' refs/heads \
+                    | jq -R '{name: .}' | jq -s . | answer ;;
+            "GET repos/templateflow/"*)
+                [[ "${path}" == "repos/templateflow/${repo}" ]] || unsupported api "${path}"
+                [[ -d "/mirrors/github/${repo}.git" ]] || not_found
+                jq -n --arg n "templateflow/${repo}" '{full_name: $n}' | answer ;;
+            "POST orgs/templateflow/repos")
+                name=$(field name)
+                [[ -n "${name}" && ! -e "/mirrors/github/${name}.git" ]] || { echo "gh: name already exists (HTTP 422)" >&2; exit 1; }
+                git init -q --bare "/mirrors/github/${name}.git"
+                jq -n --arg n "templateflow/${name}" '{full_name: $n}' | answer ;;
+            "PATCH repos/templateflow/"*)
+                [[ -d "/mirrors/github/${repo}.git" ]] || not_found
+                branch=$(field default_branch)
+                [[ -z "${branch}" ]] || git --git-dir="/mirrors/github/${repo}.git" symbolic-ref HEAD "refs/heads/${branch}"
+                echo '{}' | answer ;;
+            *) unsupported api "${method}" "${path}" ;;
+        esac ;;
+    pr)
+        [[ "${2:-}" == create ]] || unsupported "$@"
+        shift 2
+        while (( $# )); do
+            case "$1" in
+                --body-file) cp "$2" "${D}/pr-body.md"; shift ;;
+                --repo | --base | --head | --title) shift ;;
+                *) unsupported "$1" ;;
+            esac
+            shift
+        done
+        echo "https://github.com/templateflow/templateflow/pull/1000" ;;
+    *) unsupported "$@" ;;
+esac

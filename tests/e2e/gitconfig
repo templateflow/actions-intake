@@ -1,0 +1,11 @@
+[url "/mirrors/github/"]
+	insteadOf = git@github.com:templateflow/
+	insteadOf = https://github.com/templateflow/
+[url "/mirrors/contrib/"]
+	insteadOf = https://github.com/
+[url "git@gin.g-node.org:/"]
+	insteadOf = https://gin.g-node.org/
+[annex "security"]
+	allowed-ip-addresses = all
+[safe]
+	directory = *
