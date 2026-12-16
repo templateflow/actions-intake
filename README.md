@@ -23,9 +23,12 @@ commit = "<the commit to install>"  # optional; tfmgr add 26.0 does not write it
    pull request on the Archive. The submission must not have a `.github` folder, submodules or a
    special remote named `s3`.
 3. It creates `templateflow/tpl-<ID>` on GitHub and on GIN, and adds the sync workflow from
-   [gha-workflow-superdataset](https://github.com/templateflow/gha-workflow-superdataset). The
-   contributor's GIN stays a source of the data, as `gin-<user>`; `gin-src` is TemplateFlow's
-   GIN, which gets the git history and the annexed content. Then it pushes to GitHub.
+   [gha-workflow-superdataset](https://github.com/templateflow/gha-workflow-superdataset).
+   `gin-src` becomes TemplateFlow's GIN, the only remote of that name, which gets the git
+   history and the annexed content. The contributor's GIN stays a source of the data: `tfmgr
+   add` up to 26.0.1 names it `gin-src`, and the intake renames it `gin-<user>` (later versions
+   name it so already). A submission that records TemplateFlow's GIN as `gin-src` already is
+   refused. Then the intake pushes to GitHub.
 4. That push runs the sync ([actions-template](https://github.com/templateflow/actions-template)),
    which creates the template's S3 remote and exports it. The intake waits for that run (up to
    60 minutes).
@@ -77,5 +80,6 @@ GitHub's API, a small server stands for GIN's API, the previews' manifest and th
 and S3 is a [moto](https://github.com/getmoto/moto) server; the containers have no outside
 network. It covers an invalid toml, a contributor's HEAD that is not the reviewed commit, a full
 intake (actions-template's sync runs on the new repository, and the test checks the S3 objects
-and the pull request), a second intake of the same template, and a failed sync. CI runs it on
+and the pull request), a second intake of the same template, a failed sync, both namings of the
+contributor's GIN remote, and a submission that records TemplateFlow's GIN already. CI runs it on
 every pull request, with actions-template's `main`.

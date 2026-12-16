@@ -207,13 +207,49 @@ git commit -q -m "chore: add the workflow that syncs the template with the Archi
 SHA=$(git rev-parse HEAD)
 DATALAD_ID=$(git config -f .datalad/config --get datalad.dataset.id 2> /dev/null || true)
 
-# The submission's GIN keeps serving as a source, under another name: gin-src is TemplateFlow's
-if grep -q ' name=gin-src ' <<< "$(git show git-annex:remote.log 2> /dev/null || true)"; then
-    git annex renameremote gin-src "gin-${GH_USER}" \
-        || die "cannot rename the submission's special remote gin-src to gin-${GH_USER}"
-fi
+# gin-src must be TemplateFlow's GIN, and the only remote of that name (actions-template uses
+# it). tfmgr add up to 26.0.1 names the contributor's GIN gin-src (later versions, gin-<login>):
+# it keeps serving as a source, under a name of its own.
+GIN_URL="https://gin.g-node.org/${ORG}/${TPL}"
+# The newest remote.log line of each special remote, as "<uuid> <name> <location or ->"
+special_remotes() {
+    { git show git-annex:remote.log 2> /dev/null || true; } | awk '
+        { t = 0
+          for (i = 2; i <= NF; i++) if ($i ~ /^timestamp=/) { t = substr($i, 11); sub(/s$/, "", t); t += 0 }
+          if (!($1 in ts) || t >= ts[$1]) { ts[$1] = t; line[$1] = $0 } }
+        END {
+            for (u in line) {
+                n = split(line[u], f, " "); name = "-"; loc = "-"
+                for (i = 2; i <= n; i++) {
+                    if (f[i] ~ /^name=/) name = substr(f[i], 6)
+                    else if (f[i] ~ /^location=/) loc = substr(f[i], 10)
+                }
+                print u, name, loc
+            }
+        }'
+}
+while read -r uuid location; do
+    location=${location%/}
+    if [[ "${location%.git}" == "${GIN_URL}" ]]; then
+        die "the submission's git-annex branch records ${GIN_URL} already, as gin-src (${uuid})." \
+            "Rename or remove that remote (git annex renameremote ${uuid} <another name>)."
+    fi
+    name="gin-${GH_USER}"
+    n=1
+    while special_remotes | awk -v n="${name}" '$2 == n { found = 1 } END { exit !found }'; do
+        n=$((n + 1))
+        name="gin-${GH_USER}-${n}"
+    done
+    echo "The submission's gin-src (${location}) becomes ${name}"
+    git annex renameremote "${uuid}" "${name}" \
+        || die "cannot rename the submission's special remote gin-src (${uuid}) to ${name}"
+    if [[ "$(git config --get remote.gin-src.annex-uuid || true)" == "${uuid}" ]]; then
+        git remote rename gin-src "${name}"
+    fi
+done < <(special_remotes | awk '$2 == "gin-src" { print $1, $3 }')
+# A git remote gin-src that git-annex could not enable would block TemplateFlow's
 if git remote get-url gin-src > /dev/null 2>&1; then
-    git remote rename gin-src "gin-${GH_USER}"
+    git remote remove gin-src
 fi
 
 echo "Checking that templateflow/${TPL} does not exist on GitHub or GIN ..."
@@ -248,7 +284,6 @@ if [[ "${gin}" == none ]]; then
             -H 'Content-Type: application/json' --data-binary @- -o /dev/null \
             "${GIN_API}/org/${ORG}/repos" || die "cannot create gin.g-node.org/${ORG}/${TPL}"
 fi
-GIN_URL="https://gin.g-node.org/${ORG}/${TPL}"
 git remote add gin "${GIN_URL}"
 # The git-annex branch first: GIN initializes its annex when the branch is there
 git push -q gin git-annex master

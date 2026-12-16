@@ -174,6 +174,8 @@ remotes() {
 }
 # Whether template $1 has a special remote named $2 whose line has $3
 has_remote() { remotes "$1" | grep -- " name=$2 " | grep -q -- " $3"; }
+# Whether template $1 has exactly one special remote named gin-src
+one_gin_src() { [[ "$(remotes "$1" | grep -c " name=gin-src ")" == 1 ]]; }
 # One S3 remote, with the template's prefix and without public=
 s3_remote_ok() {
     local lines
@@ -191,8 +193,9 @@ EOF
 ibox << 'EOF'
 # A submission as tfmgr add leaves it: a DataLad dataset on the contributor's GitHub, its data on
 # the contributor's GIN, recorded as the special remote gin-src
+# The contributor's GIN is the special remote $3: gin-src for tfmgr add up to 26.0.1, gin-<login> later
 submission() {
-    local user=$1 label=$2 tpl=tpl-$2 work=/mirrors/work/$1
+    local user=$1 label=$2 tpl=tpl-$2 work=/mirrors/work/$1 remote=$3
     python3 /harness/fixture.py "${work}" "${label}"
     cd "${work}/${tpl}"
     git init -q
@@ -210,7 +213,7 @@ submission() {
     git push -q gin master git-annex
     git annex copy -q --to gin . > /dev/null
     # DataLad's as-common-datasrc (git-annex reads the location through the ssh stub)
-    git annex initremote -q gin-src type=git location="https://gin.g-node.org/${user}/${tpl}" autoenable=true
+    git annex initremote -q "${remote}" type=git location="https://gin.g-node.org/${user}/${tpl}" autoenable=true
     push_gin
 }
 # git-annex writes to a local remote's git-annex branch when it copies there: merge it first
@@ -219,7 +222,7 @@ publish() {
     mkdir -p "/mirrors/contrib/$1"
     git clone -q --bare . "/mirrors/contrib/$1/tpl-$2.git"
 }
-submission alice Fixture
+submission alice Fixture gin-src
 # A change after the review: the intake must install the reviewed commit
 python3 /harness/fixture.py /tmp/later Fixture 1
 rm tpl-Fixture_res-1_T1w.nii.gz
@@ -229,8 +232,16 @@ git commit -q -m "a later change, not reviewed"
 git annex copy -q --to gin . > /dev/null
 push_gin
 publish alice Fixture
-submission bob Second
+submission bob Second gin-bob
 publish bob Second
+# A submission whose git-annex branch records TemplateFlow's GIN as gin-src already (its
+# repository, made here to register the remote, is then removed)
+submission carol Third gin-carol
+git clone -q --bare . /mirrors/gin/templateflow/tpl-Third
+git annex initremote -q gin-src type=git location=https://gin.g-node.org/templateflow/tpl-Third autoenable=true
+rm -rf /mirrors/gin/templateflow/tpl-Third
+push_gin
+publish carol Third
 
 # The superdataset, with another template
 git init -q /tmp/superdataset
@@ -277,6 +288,7 @@ check "adds the sync workflow" eval '[[ "$(hgit --git-dir="${W}/mirrors/github/t
 check "makes master the default branch" test "$(hgit --git-dir="${W}/mirrors/github/tpl-Fixture.git" symbolic-ref HEAD)" = refs/heads/master
 check "gin-src is TemplateFlow's GIN" has_remote tpl-Fixture gin-src "location=https://gin.g-node.org/templateflow/tpl-Fixture "
 check "the contributor's GIN is gin-alice" has_remote tpl-Fixture gin-alice "location=https://gin.g-node.org/alice/tpl-Fixture "
+check "there is one gin-src" one_gin_src tpl-Fixture
 check "creates no S3 remote itself" eval '! logged 3-intake initremote\ s3'
 check "the sync succeeds, as for a new template" eval '[[ "${sync_rc}" == 0 ]] && logged 3-sync "is a new template" && logged 3-sync "is not in the superdataset: its update is skipped"'
 check "the sync creates the S3 remote" s3_remote_ok tpl-Fixture
@@ -307,6 +319,16 @@ check "installs the commit the preview showed" test "$(hgit --git-dir="${W}/mirr
 check "says why, with the run" logged 5-sync-fails "the sync https://github.com/templateflow/tpl-Second/actions/runs/42 ended with failure: no MRG pull request"
 check "opens no pull request" eval '! gh_calls | grep -q "add/tpl-Second"'
 check "pushes no MRG branch" eval '! sd rev-parse -q --verify add/tpl-Second > /dev/null'
+# tfmgr add after 26.0.1 names the contributor's GIN gin-<login>: nothing to rename
+check "gin-src is TemplateFlow's GIN" has_remote tpl-Second gin-src "location=https://gin.g-node.org/templateflow/tpl-Second "
+check "the contributor's gin-bob stays" eval 'has_remote tpl-Second gin-bob "location=https://gin.g-node.org/bob/tpl-Second " && one_gin_src tpl-Second && ! logged 5-sync-fails "becomes gin-"'
+
+printf '[github]\nuser = "carol"\ncommit = "%s"\n' "$(cat "${W}/mirrors/tpl-Third.reviewed")" > "${W}/workspace/tpl-Third.toml"
+posts=$(gh_calls | grep -c "POST" || true)
+intake 6-gin-src-taken tpl-Third 303
+check "fails" test "${rc}" -ne 0
+check "says why" logged 6-gin-src-taken "records https://gin.g-node.org/templateflow/tpl-Third already, as gin-src"
+check "creates nothing" eval '[[ "$(gh_calls | grep -c POST)" == "${posts}" && ! -e "${W}/mirrors/github/tpl-Third.git" && ! -e "${W}/mirrors/gin/templateflow/tpl-Third" ]]'
 
 echo
 echo "${failures} failed check(s)"
